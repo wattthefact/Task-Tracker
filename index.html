@@ -228,7 +228,7 @@ kbd{font:inherit;font-weight:700;border:1px solid var(--c-line);background:var(-
     <aside class="side">
       <div class="side-top"><span class="mark"><i></i>Daybook</span><span class="status" id="status" role="status">Loading…</span></div>
       <div>
-        <h1 class="hello" id="hello"></h1>
+        <h1 class="sr">Daybook</h1>
         <p class="subline" id="subline"></p>
       </div>
       <div class="intent">
@@ -500,17 +500,6 @@ kbd{font:inherit;font-weight:700;border:1px solid var(--c-line);background:var(-
   /* ---------- render ---------- */
   function renderGreeting(){
     var now = new Date(), hr = now.getHours(), t = todayKey();
-    var g = hr<5 ? 'Still up' : hr<12 ? 'Good morning' : hr<17 ? 'Good afternoon' : 'Good evening';
-    var hello = $('#hello'); hello.replaceChildren(g+', ');
-    if (editingName) {
-      var inp = h('input',{type:'text',class:'name-in',maxlength:'24','aria-label':'Your name',value:S.name||''});
-      var save = function(){ S.name = inp.value.trim(); editingName = false; persist(); renderGreeting(); };
-      inp.addEventListener('keydown', function(e){ if(e.key==='Enter') save(); if(e.key==='Escape'){ editingName=false; renderGreeting(); } });
-      inp.addEventListener('blur', function(){ if(editingName) save(); });
-      hello.append(inp); setTimeout(function(){ inp.focus(); inp.select(); },0);
-    } else {
-      hello.append(h('button',{class:'name-btn',type:'button',title:'Click to change your name',onclick:function(){ editingName=true; renderGreeting(); }}, S.name || 'friend'));
-    }
     var dueN = openTasks().filter(function(x){ return x.due && x.due<=t; }).length;
     var mins = S.focus[t]||0;
     var bits = [now.toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'})+'.'];
