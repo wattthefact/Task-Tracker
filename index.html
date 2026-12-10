@@ -100,11 +100,19 @@ svg{flex:none}
 .link{background:none;border:0;padding:0;color:inherit;font-weight:700;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 .ibtn{display:inline-grid;place-items:center;width:30px;height:30px;border:0;background:transparent;color:var(--c-muted);border-radius:50%;cursor:pointer}
 .ibtn:hover{background:var(--paper);color:var(--rust)}
-.card input[type=text],.card input[type=date],.card input[type=number],.card select{background:var(--paper);color:#2B1409;border:1px solid var(--c-line);border-radius:14px;padding:10px 14px;min-width:0}
+.card input[type=text],.card input[type=date],.card input[type=time],.card input[type=number],.card select{background:var(--paper);color:#2B1409;border:1px solid var(--c-line);border-radius:14px;padding:10px 14px;min-width:0}
 .card input::placeholder{color:#7A5A3E;opacity:1}
 .card input:focus,.card select:focus{outline:2px solid var(--c-ink);outline-offset:1px}
 .add{display:flex;flex-wrap:wrap;gap:10px}
 .add input[type=text]{flex:1 1 240px;font-size:1.02rem;padding:12px 16px}
+.slot{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;flex:1 1 100%;font-size:.82rem;font-weight:700;color:var(--c-muted)}
+.slot label{display:flex;align-items:center;gap:8px}
+.slot .hint{font-weight:500}
+.edit-box{display:flex;flex-direction:column;gap:8px}
+.edit-slot{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;font-size:.8rem;font-weight:700;color:var(--c-muted)}
+.edit-slot label{display:flex;align-items:center;gap:6px}
+.edit-slot input[type=time]{padding:6px 10px}
+.chip.now{background:var(--rust);color:var(--cream)}
 .preview{margin:10px 2px 0;min-height:26px;font-size:.82rem;color:var(--c-muted);display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .chip{display:inline-block;border-radius:999px;padding:0 11px;font-size:.74rem;font-weight:700;background:var(--paper);color:#2B1409;white-space:nowrap;line-height:1.7}
 .chip.when{background:var(--amber);color:var(--ink)}
@@ -272,6 +280,11 @@ kbd{font:inherit;font-weight:700;border:1px solid var(--c-line);background:var(-
           <label class="sr" for="task-due">Due date</label>
           <input type="date" id="task-due">
           <button class="btn primary" type="submit">Add</button>
+          <div class="slot">
+            <label for="task-from">From <input type="time" id="task-from"></label>
+            <label for="task-to">To <input type="time" id="task-to"></label>
+            <span class="hint">Optional time slot</span>
+          </div>
         </form>
         <div class="preview" id="preview" aria-live="polite"></div>
         <div class="pick" id="pick" hidden></div>
@@ -363,16 +376,32 @@ kbd{font:inherit;font-weight:700;border:1px solid var(--c-line);background:var(-
   var MO_NAMES = Object.keys(MO).sort(function(a,b){return b.length-a.length;}).join('|');
   var MD_RE = new RegExp('(?:^|\\s)(?:on\\s+)?('+MO_NAMES+')[a-z]*\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?=\\s|$|[,.])','i');
   var DM_RE = new RegExp('(?:^|\\s)(?:on\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\s+('+MO_NAMES+')[a-z]*\\.?(?=\\s|$|[,.])','i');
+  var RANGE_RE = /\s(?:from\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:-|–|to|until)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?=\s|$|[,.])/i;
+  var RANGE24_RE = /\s(?:from\s+)?([01]?\d|2[0-3]):([0-5]\d)\s*(?:-|–|to|until)\s*([01]?\d|2[0-3]):([0-5]\d)(?=\s|$|[,.])/i;
+  function hm(hh, mm, ap){ return (Number(hh)%12 + (/pm/i.test(ap) ? 12 : 0))*60 + Number(mm||0); }
+  function hmStr(min){ return pad(Math.floor(min/60))+':'+pad(min%60); }
   function parseQuick(input){
-    var rest = ' '+input+' ', out = {text:'',pri:null,due:'',time:'',tags:[]}, t = todayKey(), m;
+    var rest = ' '+input+' ', out = {text:'',pri:null,due:'',time:'',end:'',tags:[]}, t = todayKey(), m;
     function cut(re, fn){ var done=false; rest = rest.replace(re, function(){ if(done) return arguments[0]; done=true; return fn.apply(null, arguments) || ' '; }); return done; }
     if (!cut(/\s(?:!{3}|!high|!h|p1)(?=\s)/i, function(){ out.pri='high'; }))
       if (!cut(/\s(?:!{2}|!med|!m|p2)(?=\s)/i, function(){ out.pri='med'; }))
         cut(/\s(?:!low|!l|!|p3)(?=\s)/i, function(){ out.pri='low'; });
     rest = rest.replace(/\s#([\w-]+)(?=\s)/g, function(a,g){ var tg=g.toLowerCase(); if(out.tags.indexOf(tg)<0) out.tags.push(tg); return ' '; });
-    if (!cut(/\s(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?=\s|$|[,.])/i, function(a,hh,mm,ap){
-      var H = Number(hh)%12 + (/pm/i.test(ap) ? 12 : 0); out.time = pad(H)+':'+pad(mm||'00'); }))
-      cut(/\sat\s+([01]?\d|2[0-3]):([0-5]\d)(?=\s|$)/i, function(a,hh,mm){ out.time = pad(hh)+':'+mm; });
+    var ranged = false, rm;
+    if ((rm = rest.match(RANGE_RE)) && Number(rm[1])>=1 && Number(rm[1])<=12 && Number(rm[4])>=1 && Number(rm[4])<=12) {
+      var endMin = hm(rm[4], rm[5], rm[6]), ap1 = rm[3] || rm[6], startMin = hm(rm[1], rm[2], ap1);
+      if (!rm[3] && startMin>=endMin && /pm/i.test(ap1)) startMin = hm(rm[1], rm[2], 'am');
+      if (startMin<endMin) { out.time = hmStr(startMin); out.end = hmStr(endMin); rest = rest.replace(RANGE_RE, ' '); ranged = true; }
+    }
+    if (!ranged && (rm = rest.match(RANGE24_RE))) {
+      var s24 = Number(rm[1])*60+Number(rm[2]), e24 = Number(rm[3])*60+Number(rm[4]);
+      if (s24<e24) { out.time = hmStr(s24); out.end = hmStr(e24); rest = rest.replace(RANGE24_RE, ' '); ranged = true; }
+    }
+    if (!ranged) {
+      if (!cut(/\s(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?=\s|$|[,.])/i, function(a,hh,mm,ap){
+        var H = Number(hh)%12 + (/pm/i.test(ap) ? 12 : 0); out.time = pad(H)+':'+pad(mm||'00'); }))
+        cut(/\sat\s+([01]?\d|2[0-3]):([0-5]\d)(?=\s|$)/i, function(a,hh,mm){ out.time = pad(hh)+':'+mm; });
+    }
     if (cut(/\s(?:today|tonight)(?=\s|$|[,.])/i, function(){ out.due = t; })) {}
     else if (cut(/\s(?:tomorrow|tmrw|tmr)(?=\s|$|[,.])/i, function(){ out.due = addDays(t,1); })) {}
     else if (cut(/\sin\s+(\d+)\s+(day|days|week|weeks)(?=\s|$|[,.])/i, function(a,n,u){ out.due = addDays(t, Number(n)*(/week/i.test(u)?7:1)); })) {}
@@ -393,6 +422,21 @@ kbd{font:inherit;font-weight:700;border:1px solid var(--c-line);background:var(-
     return key(c);
   }
   function fmtTime(s){ if(!s) return ''; var p=s.split(':').map(Number); return ((p[0]%12)||12)+':'+pad(p[1])+' '+(p[0]>=12?'PM':'AM'); }
+  function toMin(s){ var p=s.split(':').map(Number); return p[0]*60+p[1]; }
+  function slotLabel(s, e){
+    if (s && e) {
+      var a = fmtTime(s), b = fmtTime(e);
+      if (a.slice(-2)===b.slice(-2)) a = a.slice(0,-3);
+      return a+' \u2013 '+b;
+    }
+    return s ? fmtTime(s) : (e ? 'until '+fmtTime(e) : '');
+  }
+  function durLabel(s, e){ var d = toMin(e)-toMin(s); return d>0 ? shortMinutes(d) : ''; }
+  function isNow(x){
+    if (x.done || !x.time || !x.end || x.due!==todayKey()) return false;
+    var n = new Date(), nm = n.getHours()*60+n.getMinutes();
+    return nm>=toMin(x.time) && nm<toMin(x.end);
+  }
   function dueLabel(k){
     var t = todayKey();
     if (k===t) return 'Today';
@@ -402,12 +446,13 @@ kbd{font:inherit;font-weight:700;border:1px solid var(--c-line);background:var(-
   }
   function renderPreview(){
     var v = $('#task-text').value, box = $('#preview'); box.replaceChildren();
-    if (!v.trim()) { box.append('Dates, times, !priority and #tags are picked up as you type.'); return; }
+    if (!v.trim() && !$('#task-from').value && !$('#task-to').value) { box.append('Dates, times (try 3-4:30pm), !priority and #tags are picked up as you type.'); return; }
     var p = parseQuick(v), any = false;
     box.append(h('span',{style:'margin-right:2px'},'Adding'));
     function add(c, t){ box.append(h('span',{class:'chip '+c}, t)); any = true; }
     if (p.due) add('when', dueLabel(p.due));
-    if (p.time) add('when', fmtTime(p.time));
+    var pf = p.time || $('#task-from').value, pt = p.end || $('#task-to').value;
+    if (pf || pt) add('when', slotLabel(pf, pt));
     if (p.pri) add(p.pri, {high:'High',med:'Medium',low:'Low'}[p.pri]+' priority');
     p.tags.forEach(function(tg){ add('tag','#'+tg); });
     if (!any) { box.replaceChildren('Tip: add "tomorrow", "fri 3pm", "!high" or "#work" and I will sort it out.'); }
@@ -421,9 +466,9 @@ kbd{font:inherit;font-weight:700;border:1px solid var(--c-line);background:var(-
     return {
       goal:120, name:'', intention:{}, journal:{}, sessions:{}, exFocus:ex, focus:focus,
       tasks:[
-        {id:uid(),text:'Plan the week ahead',pri:'high',due:t,time:'',tags:['planning'],done:false,focus:0,ex:true},
-        {id:uid(),text:'Reply to pending emails',pri:'med',due:t,time:'17:00',tags:['work'],done:false,focus:0,ex:true},
-        {id:uid(),text:'Call mum',pri:'med',due:addDays(t,1),time:'18:30',tags:['family'],done:false,focus:0,ex:true},
+        {id:uid(),text:'Plan the week ahead',pri:'high',due:t,time:'09:00',end:'10:30',tags:['planning'],done:false,focus:0,ex:true},
+        {id:uid(),text:'Reply to pending emails',pri:'med',due:t,time:'17:00',end:'17:45',tags:['work'],done:false,focus:0,ex:true},
+        {id:uid(),text:'Call mum',pri:'med',due:addDays(t,1),time:'18:30',end:'19:00',tags:['family'],done:false,focus:0,ex:true},
         {id:uid(),text:'Read a chapter',pri:'low',due:addDays(t,3),time:'',tags:['me-time'],done:false,focus:0,ex:true},
         {id:uid(),text:'Book the dentist',pri:'high',due:addDays(t,-1),time:'',tags:['health'],done:false,focus:0,ex:true},
         {id:uid(),text:'Water the plants',pri:'low',due:'',time:'',tags:[],done:true,doneAt:t,focus:0,ex:true}
@@ -619,17 +664,33 @@ kbd{font:inherit;font-weight:700;border:1px solid var(--c-line);background:var(-
       cb.checked = !!x.done;
       var txt;
       if (editing===x.id) {
-        txt = h('input',{type:'text',class:'edit-in',maxlength:'200','aria-label':'Edit task',value:x.text});
-        var commit = function(){ var v = txt.value.trim(); editing = null; if (v && v!==x.text) { x.text = v; persist(); } renderAll(); };
-        txt.addEventListener('keydown', function(e){ if(e.key==='Enter') commit(); if(e.key==='Escape'){ editing=null; renderTasks(); } });
-        txt.addEventListener('blur', function(){ if(editing===x.id) commit(); });
-        setTimeout(function(){ txt.focus(); },0);
+        var tin = h('input',{type:'text',class:'edit-in',maxlength:'200','aria-label':'Edit task',value:x.text});
+        var fin = h('input',{type:'time','aria-label':'Start time',value:x.time||''});
+        var ein = h('input',{type:'time','aria-label':'End time',value:x.end||''});
+        txt = h('div',{class:'edit-box'}, tin,
+          h('div',{class:'edit-slot'}, h('label',null,'From ',fin), h('label',null,'To ',ein),
+            h('button',{class:'btn primary',type:'button',onclick:function(){ commit(true); }},'Save')));
+        var commit = function(strict){
+          var v = tin.value.trim(), f = fin.value, e2 = ein.value, bad = '';
+          if (e2 && !f) bad = 'Add a start time too';
+          else if (f && e2 && toMin(e2)<=toMin(f)) bad = 'End time must be after the start time';
+          if (bad && strict) { toast(bad); return; }
+          if (bad) { f = x.time||''; e2 = x.end||''; }
+          editing = null;
+          if ((v && v!==x.text) || f!==(x.time||'') || e2!==(x.end||'')) { if (v) x.text = v; x.time = f; x.end = e2; persist(); }
+          renderAll();
+        };
+        txt.addEventListener('keydown', function(e){ if(e.key==='Enter'){ e.preventDefault(); commit(true); } if(e.key==='Escape'){ editing=null; renderTasks(); } });
+        txt.addEventListener('focusout', function(e){ if(editing===x.id && !(e.relatedTarget && txt.contains(e.relatedTarget))) commit(false); });
+        setTimeout(function(){ tin.focus(); },0);
       } else {
         txt = h('div',{class:'txt',title:'Click to edit',onclick:function(){ editing = x.id; renderTasks(); }}, x.text);
       }
       var over = !x.done && x.due && x.due<t;
       var meta = h('div',{class:'meta'},
-        x.due ? h('span',{class:'chip '+(over?'over':'when')}, (over?'Overdue · ':'')+dueLabel(x.due)+(x.time?' · '+fmtTime(x.time):'')) : (x.time ? h('span',{class:'chip when'},fmtTime(x.time)) : null),
+        x.due ? h('span',{class:'chip '+(over?'over':'when')}, (over?'Overdue · ':'')+dueLabel(x.due)+(x.time?' · '+slotLabel(x.time,x.end):'')) : (x.time ? h('span',{class:'chip when'},slotLabel(x.time,x.end)) : null),
+        (x.time && x.end) ? h('span',{class:'chip'}, durLabel(x.time,x.end)) : null,
+        isNow(x) ? h('span',{class:'chip now'},'Now') : null,
         h('span',{class:'chip '+x.pri}, PRI_L[x.pri]||'Medium'),
         (x.tags||[]).map(function(g){ return h('span',{class:'chip tag'},'#'+g); }),
         x.focus ? h('span',{class:'chip focus'},'Focused '+minutesLabel(x.focus)) : null);
@@ -784,12 +845,16 @@ kbd{font:inherit;font-weight:700;border:1px solid var(--c-line);background:var(-
   function delHabit(id){ snap(); S.habits = S.habits.filter(function(t){return t.id!==id;}); persist(); renderGlance(); renderHabits(); renderInsights(); toast('Habit deleted', true); }
 
   $('#task-text').addEventListener('input', renderPreview);
+  ['#task-from','#task-to'].forEach(function(q){ $(q).addEventListener('input', renderPreview); $(q).addEventListener('change', renderPreview); });
   $('#task-form').addEventListener('submit', function(e){
     e.preventDefault();
     var raw = $('#task-text').value.trim(); if (!raw) return;
     var p = parseQuick(raw);
-    S.tasks.push({id:uid(), text:p.text||raw, pri:p.pri||$('#task-pri').value, due:p.due||$('#task-due').value||'', time:p.time||'', tags:p.tags, done:false, focus:0});
-    $('#task-text').value=''; $('#task-due').value=''; $('#task-pri').value='med';
+    var sf = p.time || $('#task-from').value, st = p.end || $('#task-to').value;
+    if (st && !sf) { toast('Add a start time for the slot'); return; }
+    if (sf && st && toMin(st)<=toMin(sf)) { toast('End time must be after the start time'); return; }
+    S.tasks.push({id:uid(), text:p.text||raw, pri:p.pri||$('#task-pri').value, due:p.due||$('#task-due').value||'', time:sf||'', end:st||'', tags:p.tags, done:false, focus:0});
+    $('#task-text').value=''; $('#task-due').value=''; $('#task-pri').value='med'; $('#task-from').value=''; $('#task-to').value='';
     persist(); renderPreview(); refreshTasksArea(); toast('Task added');
   });
   $('#habit-form').addEventListener('submit', function(e){
